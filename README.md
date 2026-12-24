@@ -6,9 +6,14 @@ Instead of stopping at red dashboards, this project closes the operations loop: 
 
 ---
 
+## Demo Video
+[Watch the full 55s end-to-end demo (`docs/demo.mp4`)](docs/demo.mp4) — covers the animated architecture flow followed by a real live split-screen Grafana recording (`UP` → crash → red `DOWN` → auto-restart → `UP` with `MTTR: 1.53s` and `CLOSED` logs).
+
+---
+
 ## Architecture
 
-![Architecture Diagram](docs/architecture.svg)
+![Architecture Diagram](docs/architecture.png)
 
 ### End-to-End Flow
 1. **Traffic & Metrics:** `sample_app` (`:5001`) handles API calls (`/work`) and exposes custom HTTP, latency, error, CPU, and memory metrics at `/metrics`.
@@ -119,7 +124,8 @@ cloud-ops-monitoring/
 │   ├── grafana/            # Auto-provisioned datasource & dashboard JSON
 │   └── prometheus/         # Local & Docker scrape configs + alert_rules.yml
 ├── docs/
-│   ├── architecture.svg    # Static architecture diagram
+│   ├── architecture.png    # Focused architecture diagram
+│   ├── demo.mp4            # 55s architecture walkthrough + live UP/DOWN/UP recording
 │   └── screenshots/        # Live Grafana, Prometheus, Alertmanager & log captures
 ├── scripts/                # start_lab.ps1, stop_lab.ps1, demo_crash.ps1, generate_traffic.py
 ├── services/
