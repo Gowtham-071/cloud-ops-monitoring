@@ -1,0 +1,38 @@
+global:
+  resolve_timeout: 1m
+
+route:
+  receiver: "incident-logger"
+  group_by: ["alertname", "job"]
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 2m
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: "auto-remediator"
+      continue: false
+    - matchers:
+        - severity="warning"
+      receiver: "incident-logger"
+      continue: false
+
+inhibit_rules:
+  # Prevent alert storms: when the service is completely down, suppress
+  # secondary warning alerts (high error rate / high latency) for that job.
+  - source_matchers:
+      - alertname="SampleAppDown"
+    target_matchers:
+      - severity="warning"
+    equal: ["job"]
+
+receivers:
+  - name: "auto-remediator"
+    webhook_configs:
+      - url: "http://127.0.0.1:5002/webhook/alert"
+        send_resolved: true
+
+  - name: "incident-logger"
+    webhook_configs:
+      - url: "http://127.0.0.1:5002/webhook/alert"
+        send_resolved: true

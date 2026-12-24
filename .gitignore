@@ -1,0 +1,32 @@
+# Runtime binaries (downloaded locally, never committed)
+.runtime/
+logs/
+*.log
+*.jsonl
+*.csv
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Data & state
+data/
+.pids/
+*.pid
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# LaTeX build artifacts
+*.aux
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
