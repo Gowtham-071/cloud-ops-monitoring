@@ -37,14 +37,11 @@ The service is usually back in about **18–29 seconds**, and most of that time 
 
 ## Screenshots
 
-### Service Down
-![Service Down](docs/screenshots/02_grafana_down.png)
-
-### Recovered Automatically
-![Service Recovered](docs/screenshots/06_grafana_recovered.png)
-
-### Stopped After Repeated Crashes
-![Crash-Loop Escalation](docs/screenshots/08_grafana_escalated.png)
+| Service Up | Service Down |
+| :---: | :---: |
+| ![Service Up](docs/screenshots/01_grafana_up.png) | ![Service Down](docs/screenshots/02_grafana_down.png) |
+| **Recovered Automatically** | **Stopped After Repeated Crashes** |
+| ![Service Recovered](docs/screenshots/06_grafana_recovered.png) | ![Crash-Loop Escalation](docs/screenshots/08_grafana_escalated.png) |
 
 ---
 
