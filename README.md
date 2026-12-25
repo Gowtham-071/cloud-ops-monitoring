@@ -9,7 +9,10 @@ A self-healing monitoring lab built with **Python (Flask, `psutil`, `prometheus-
 ---
 
 ## Demo Video
-[Watch the demo (`docs/demo.mp4`)](docs/demo.mp4): an architecture walkthrough, then a live recording of a crash and recovery at 2× speed.
+
+
+https://github.com/user-attachments/assets/0b6be7be-7856-473a-adfb-ad41b503f06b
+
 
 ---
 
