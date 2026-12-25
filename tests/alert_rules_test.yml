@@ -1,0 +1,54 @@
+# Run with: promtool test rules tests/alert_rules_test.yml
+rule_files:
+  - ../config/prometheus/alert_rules.yml
+
+evaluation_interval: 5s
+
+tests:
+  - name: SampleAppDown fires only after 10s of failed scrapes
+    interval: 5s
+    input_series:
+      - series: 'up{job="sample_app", instance="app"}'
+        values: "1 1 0x20"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="SampleAppDown", alertstate="firing"})
+        eval_time: 15s
+        exp_samples: []
+      - expr: count(ALERTS{alertname="SampleAppDown", alertstate="firing"})
+        eval_time: 20s
+        exp_samples: [{ labels: "{}", value: 1 }]
+
+  # Alertmanager inhibits on equal: ["job"], so both warnings must carry it.
+  - name: warnings keep the job label
+    interval: 5s
+    input_series:
+      - series: 'app_errors_total{job="sample_app", instance="app", endpoint="/work"}'
+        values: "0+5x40"
+      - series: 'app_request_duration_seconds_bucket{job="sample_app", endpoint="/work", le="0.5"}'
+        values: "0x40"
+      - series: 'app_request_duration_seconds_bucket{job="sample_app", endpoint="/work", le="1.0"}'
+        values: "0+5x40"
+      - series: 'app_request_duration_seconds_bucket{job="sample_app", endpoint="/work", le="+Inf"}'
+        values: "0+5x40"
+    promql_expr_test:
+      - expr: count by (alertname, job) (ALERTS{severity="warning", alertstate="firing"})
+        eval_time: 2m
+        exp_samples:
+          - { labels: '{alertname="SampleAppHighErrorRate", job="sample_app"}', value: 1 }
+          - { labels: '{alertname="SampleAppHighLatency", job="sample_app"}', value: 1 }
+
+  - name: RemediationEscalated follows the breaker, including the first trip
+    interval: 5s
+    input_series:
+      - series: 'remediator_breaker_open{job="auto_remediator"}'
+        values: "0x5 1x5 0x5"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="RemediationEscalated", alertstate="firing"})
+        eval_time: 25s
+        exp_samples: []
+      - expr: count(ALERTS{alertname="RemediationEscalated", alertstate="firing"})
+        eval_time: 30s
+        exp_samples: [{ labels: "{}", value: 1 }]
+      - expr: count(ALERTS{alertname="RemediationEscalated", alertstate="firing"})
+        eval_time: 1m10s
+        exp_samples: []

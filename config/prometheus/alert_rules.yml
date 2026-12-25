@@ -1,3 +1,4 @@
+# The warning rules keep the `job` label because Alertmanager's inhibit_rules match on it.
 groups:
   - name: cloud_ops_self_healing_rules
     interval: 5s
@@ -13,7 +14,7 @@ groups:
           description: "Prometheus cannot scrape sample_app for 10s. Routing to auto-remediator webhook."
 
       - alert: SampleAppHighErrorRate
-        expr: sum(rate(app_errors_total[1m])) > 0.2
+        expr: sum by (job) (rate(app_errors_total[1m])) > 0.2
         for: 10s
         labels:
           severity: warning
@@ -23,7 +24,7 @@ groups:
           description: "HTTP 5xx errors exceeded 0.2/sec for 10s. Logged for investigation (no blind restart)."
 
       - alert: SampleAppHighLatency
-        expr: histogram_quantile(0.95, sum(rate(app_request_duration_seconds_bucket{endpoint="/work"}[1m])) by (le)) > 0.5
+        expr: histogram_quantile(0.95, sum by (le, job) (rate(app_request_duration_seconds_bucket{endpoint="/work"}[1m]))) > 0.5
         for: 15s
         labels:
           severity: warning
@@ -33,7 +34,7 @@ groups:
           description: "95th percentile request latency exceeded 500ms. Logged for SRE review."
 
       - alert: RemediationEscalated
-        expr: increase(remediator_escalations_total[5m]) > 0
+        expr: remediator_breaker_open == 1
         for: 0s
         labels:
           severity: critical

@@ -10,10 +10,11 @@ services:
       dockerfile: services/sample_app/Dockerfile
     container_name: sample_app
     ports:
-      - "5001:5001"
+      - "127.0.0.1:5001:5001"
     environment:
       - APP_NAME=sample-order-api
       - APP_PORT=5001
+      - ENABLE_FAULT_HOOKS=true # lab only
     # restart: "no" is intentional in this lab so Prometheus + Alertmanager +
     # our Python webhook demonstrably perform the self-healing restart!
     restart: "no"
@@ -26,7 +27,7 @@ services:
       dockerfile: services/remediator/Dockerfile
     container_name: remediator
     ports:
-      - "5002:5002"
+      - "127.0.0.1:5002:5002"
     environment:
       - REMEDIATION_MODE=docker
       - TARGET_CONTAINER=sample_app
@@ -35,6 +36,7 @@ services:
       - MAX_RESTARTS_IN_WINDOW=3
       - WINDOW_SECONDS=300
       - LOG_DIR=/app/logs
+      - ENABLE_FAULT_HOOKS=true # lab only
     volumes:
       - ./logs:/app/logs
       - /var/run/docker.sock:/var/run/docker.sock
@@ -46,7 +48,7 @@ services:
     image: prom/prometheus:v3.17.0
     container_name: prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
@@ -66,7 +68,7 @@ services:
     image: prom/alertmanager:v0.35.1
     container_name: alertmanager
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
     command:
       - "--config.file=/etc/alertmanager/alertmanager.yml"
       - "--storage.path=/alertmanager"
@@ -82,7 +84,7 @@ services:
     image: grafana/grafana:13.4.1
     container_name: grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin

@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Unit tests
+        run: pytest
+      - name: Prometheus rule tests
+        run: >
+          docker run --rm -v "$PWD:/repo:ro" -w /repo --entrypoint promtool
+          prom/prometheus:v3.17.0 test rules tests/alert_rules_test.yml
+      - name: Alertmanager config check
+        run: >
+          docker run --rm -v "$PWD:/repo:ro" -w /repo --entrypoint amtool
+          prom/alertmanager:v0.35.1 check-config
+          config/alertmanager/alertmanager.yml config/alertmanager/alertmanager.docker.yml
+
+  docker-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: Start the full stack
+        run: docker compose up -d --build
+      - name: Crash the app and check the whole pipeline
+        run: python scripts/e2e_check.py
+      - name: Grafana serves the provisioned dashboard
+        run: >
+          curl -fsS --retry 20 --retry-delay 3 --retry-all-errors -u admin:admin
+          http://127.0.0.1:3000/api/dashboards/uid/cloud-ops-self-healing -o /dev/null
+      - name: Container logs
+        if: always()
+        run: docker compose ps -a && docker compose logs --tail 200

@@ -35,6 +35,9 @@ function Start-LabProcess {
   Write-Host "[STARTED] $Name (PID=$($proc.Id))"
 }
 
+# Lab only: enables the /simulate-* endpoints (off by default)
+$env:ENABLE_FAULT_HOOKS = 'true'
+
 # 1. Start sample_app
 Start-LabProcess -Name 'sample_app' -FilePath $PythonExe -ArgumentList @((Join-Path $Root 'services\sample_app\app.py')) -WorkDir $Root
 

@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY services/remediator/remediator.py ./remediator.py
 
+ENV REMEDIATOR_HOST=0.0.0.0
 ENV REMEDIATOR_PORT=5002
 EXPOSE 5002
 

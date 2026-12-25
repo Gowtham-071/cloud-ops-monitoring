@@ -3,7 +3,8 @@
 Designed for the Monitoring & Auto-Remediation Lab:
 - Serves normal endpoints (/, /health, /work)
 - Exposes Prometheus metrics at /metrics (scraped every 5s)
-- Provides /simulate-error and /simulate-crash for safe, repeatable failure demos
+- Provides POST /simulate-error, /simulate-latency and /simulate-crash when
+  ENABLE_FAULT_HOOKS=true (lab only)
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import threading
 import time
 
 import psutil
-from flask import Flask, jsonify, request
+from flask import Flask, abort, jsonify, request
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     Counter,
@@ -29,8 +30,10 @@ from prometheus_client import (
 # ---------------------------------------------------------------------------
 APP_NAME = os.getenv("APP_NAME", "sample-order-api")
 APP_PORT = int(os.getenv("APP_PORT", "5001"))
-APP_HOST = os.getenv("APP_HOST", "0.0.0.0")
+APP_HOST = os.getenv("APP_HOST", "127.0.0.1")
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+# Lab-only chaos endpoints. Off unless explicitly enabled, so a real deployment never exposes them.
+ENABLE_FAULT_HOOKS = os.getenv("ENABLE_FAULT_HOOKS", "false").lower() == "true"
 
 logging.basicConfig(
     level=LOG_LEVEL,
@@ -90,6 +93,8 @@ def _refresh_system_metrics() -> None:
 
 @app.before_request
 def _before_request() -> None:
+    if request.path.startswith("/simulate-") and not ENABLE_FAULT_HOOKS:
+        abort(404)
     request._start_time = time.perf_counter()  # type: ignore[attr-defined]
 
 
@@ -164,7 +169,7 @@ def metrics():
     return generate_latest(), 200, {"Content-Type": CONTENT_TYPE_LATEST}
 
 
-@app.route("/simulate-error", methods=["POST", "GET"])
+@app.route("/simulate-error", methods=["POST"])
 def simulate_error():
     """Makes /work return HTTP 500 for N seconds (default: 45s)."""
     duration = int(request.args.get("seconds", "45"))
@@ -176,7 +181,7 @@ def simulate_error():
     return jsonify({"status": "error_mode_enabled", "duration_seconds": duration})
 
 
-@app.route("/simulate-latency", methods=["POST", "GET"])
+@app.route("/simulate-latency", methods=["POST"])
 def simulate_latency():
     """Makes /work respond slowly (>650ms) for N seconds (default: 45s)."""
     duration = int(request.args.get("seconds", "45"))
@@ -188,7 +193,7 @@ def simulate_latency():
     return jsonify({"status": "latency_mode_enabled", "duration_seconds": duration})
 
 
-@app.route("/simulate-crash", methods=["POST", "GET"])
+@app.route("/simulate-crash", methods=["POST"])
 def simulate_crash():
     """Terminates the process shortly after sending the HTTP response."""
     logger.critical("Simulated crash requested! Exiting process PID=%d", os.getpid())

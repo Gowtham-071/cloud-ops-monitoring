@@ -1,13 +1,15 @@
 # Cloud Ops Monitoring & Auto-Remediation
 
-Self-healing observability and incident-response lab built with **Python (Flask, `psutil`, `prometheus-client`)**, **Prometheus**, **Alertmanager**, and **Grafana**—packaged with both a **native Windows runner** and a **portable `docker-compose.yml` stack**.
+[![CI](https://github.com/Gowtham-071/cloud-ops-monitoring/actions/workflows/ci.yml/badge.svg)](https://github.com/Gowtham-071/cloud-ops-monitoring/actions/workflows/ci.yml)
 
-Instead of stopping at red dashboards, this project closes the operations loop: **detect → deduplicate/inhibit → guard-check → restart → verify `/health` → log MTTR → escalate on crash loops**.
+A self-healing monitoring lab built with **Python (Flask, `psutil`, `prometheus-client`)**, **Prometheus**, **Alertmanager** and **Grafana**. When a service stops, the lab detects it, restarts it, checks that it is healthy, and logs the incident. If restarts keep failing, it stops trying and escalates.
+
+**How it runs:** either as native Windows processes or fully in Docker Compose. The video and screenshots below show the **native Windows** mode, which is why the logs mention a local process PID. In Docker mode the webhook restarts the container through the Docker API instead.
 
 ---
 
 ## Demo Video
-[Watch the full 55s end-to-end demo (`docs/demo.mp4`)](docs/demo.mp4) — covers the animated architecture flow followed by a real live split-screen Grafana recording (`UP` → crash → red `DOWN` → auto-restart → `UP` with `MTTR: 1.53s` and `CLOSED` logs).
+[Watch the demo (`docs/demo.mp4`)](docs/demo.mp4): an architecture walkthrough, then a live recording of a crash and recovery at 2× speed.
 
 ---
 
@@ -16,128 +18,156 @@ Instead of stopping at red dashboards, this project closes the operations loop: 
 ![Architecture Diagram](docs/architecture.png)
 
 ### End-to-End Flow
-1. **Traffic & Metrics:** `sample_app` (`:5001`) handles API calls (`/work`) and exposes custom HTTP, latency, error, CPU, and memory metrics at `/metrics`.
-2. **Pull Monitoring:** **Prometheus** (`:9090`) scrapes both `sample_app` and `auto_remediator` every `5s`. If `sample_app` crashes, the failed scrape automatically sets `up{job="sample_app"} == 0`.
-3. **Alert Evaluation:** `SampleAppDown` fires after `up == 0` **for `10s`** (avoids false alarms from brief blips). Warning rules (`SampleAppHighErrorRate`, `SampleAppHighLatency`) are log-only—never triggering blind restarts.
-4. **Noise Filtering & Routing:** **Alertmanager** (`:9093`) waits `group_wait: 5s`, suppresses secondary warning alerts during a full outage (`inhibit_rules`), and sends an HTTP `POST` webhook to `/webhook/alert` with `send_resolved: true`.
-5. **Three Safety Guards (`remediator.py`, `:5002`):**
-   - **Already healthy?** Poll `GET /health` — if `HTTP 200`, skip (`SKIPPED`).
-   - **Cooldown active?** If last restart was `< 30s` ago, suppress duplicate (`COOLDOWN`).
-   - **Crash-loop breaker?** On hitting `3` restarts within `300s`, halt auto-restart, log `ESCALATED`, and increment `remediator_escalations_total` (`RemediationEscalated`).
-6. **Restart, Verify & Log:** Launches a fresh process (`subprocess.Popen` in local mode or Docker Engine API via `/var/run/docker.sock` in Docker mode), polls `/health` until `HTTP 200`, records MTTR to `logs/incidents.jsonl` and `logs/incidents.csv`, and **Grafana** (`:3000`) visualizes live recovery via PromQL every `5s`.
+1. **Metrics:** `sample_app` (`:5001`) serves `/work` and exposes request, latency, error, CPU and memory metrics at `/metrics`.
+2. **Detection:** Prometheus (`:9090`) scrapes every `5s`. When the app is down, `up{job="sample_app"}` becomes `0`, and `SampleAppDown` fires after `10s` of failed scrapes.
+3. **Routing:** Alertmanager (`:9093`) groups alerts for `5s`, inhibits error-rate and latency warnings while the app is down, and POSTs to `/webhook/alert`.
+4. **Remediation:** the webhook (`:5002`) replies immediately, and a background worker applies three guards:
+   - **Already healthy?** `GET /health` returns `200`: do nothing (`SKIPPED`).
+   - **Crash loop?** `3` restarts within `300s`: stop, open the breaker and escalate (`ESCALATED`). It stays open until the service is healthy again.
+   - **Cooldown?** Last restart was under `30s` ago: wait for the rest of the cooldown, then check again (`COOLDOWN`).
+5. **Restart and verify:** restart the app, poll `/health` for up to `15s`, and retry through the same guards if it is still down.
+6. **Audit:** every step goes to `logs/incidents.jsonl` and `logs/incidents.csv`. An outage keeps one incident ID from `firing` to `resolved`, derived from Alertmanager's `fingerprint` + `startsAt`.
+
+Warning alerts are only logged. They never trigger a restart.
+
+---
+
+## How Long Is an Outage?
+
+| Phase | Typical time | Why |
+| :--- | :--- | :--- |
+| Detection (crash → webhook) | ~16–26s | `5s` scrape + `10s` alert `for` + `5s` grouping |
+| Restart (webhook → `/health` 200) | ~1.5–3s | Process start and health polling |
+| **Total downtime** | **~18–29s** | Measured over several native Windows runs |
+
+`recovery_duration_s` in the logs, and "Last Restart Time" in Grafana, cover **only the restart phase**. The "Downtime" panel includes detection. Detection dominates on purpose: a shorter `for` recovers faster but reacts to brief blips.
 
 ---
 
 ## Live Screenshots
 
-### Grafana: Healthy → Crash → Auto-Recovered
-| Healthy Baseline (`UP`) | Crash Injected (`DOWN`) | Auto-Recovered (`UP`, `MTTR: 1.54s`) |
+| Healthy | Down | Recovered |
 | :---: | :---: | :---: |
-| ![Grafana UP](docs/screenshots/01_grafana_up.png) | ![Grafana DOWN](docs/screenshots/02_grafana_down.png) | ![Grafana Recovered](docs/screenshots/06_grafana_recovered.png) |
+| ![Grafana up](docs/screenshots/01_grafana_up.png) | ![Grafana down](docs/screenshots/02_grafana_down.png) | ![Grafana recovered](docs/screenshots/06_grafana_recovered.png) |
 
-### Prometheus & Alertmanager
-| Prometheus Scrape Targets (`1/1 up`) | `SampleAppDown` Alert Rule (`PENDING`) |
+| Prometheus targets | `SampleAppDown` alert |
 | :---: | :---: |
-| ![Prometheus Targets](docs/screenshots/04_prometheus_targets.png) | ![Prometheus Alerts](docs/screenshots/03_prometheus_alerts.png) |
+| ![Prometheus targets](docs/screenshots/04_prometheus_targets.png) | ![Prometheus alerts](docs/screenshots/03_prometheus_alerts.png) |
 
-### Noise Filtering (`inhibit_rules`)
-Critical `SampleAppDown` stays **active** while secondary warnings (`SampleAppHighErrorRate`, `SampleAppHighLatency`) are **inhibited** automatically:
+**Inhibition:** the error-rate and latency warnings are inhibited while `SampleAppDown` is active. These alerts were raised by the real Prometheus rules.
 
-![Alertmanager Inhibition](docs/screenshots/05_alertmanager_inhibit.png)
+![Alertmanager inhibition](docs/screenshots/05_alertmanager_inhibit.png)
 
-### Incident & Guard Verification Summary
-![Incident Log Summary](docs/screenshots/07_incident_log_summary.png)
+**Crash-loop escalation:** after three restarts, the fourth crash opens the breaker and the app stays down for a human to fix.
+
+![Grafana escalation](docs/screenshots/08_grafana_escalated.png)
+
+### Sample incident log
+Real rows from `logs/incidents.jsonl`. Both events belong to the same incident:
+
+```jsonl
+{"incident_id": "INC-54686849", "timestamp": "2026-12-25T07:21:52.614806+00:00", "alert_name": "SampleAppDown", "severity": "critical", "alert_status": "firing", "action": "auto_restart", "outcome": "RECOVERED", "attempt_in_window": 1, "recovery_duration_s": 2.07, "details": "Spawned local process PID=10484. Verified /health returned HTTP 200 in 2.07s."}
+{"incident_id": "INC-54686849", "timestamp": "2026-12-25T07:22:03.551086+00:00", "alert_name": "SampleAppDown", "severity": "critical", "alert_status": "resolved", "action": "log_resolved", "outcome": "CLOSED", "attempt_in_window": 1, "recovery_duration_s": "", "details": "Sample Order API recovered; alert was firing for 10.0s."}
+```
 
 ---
 
-## Verified SRE Test Matrix
+## Tests
 
-| Scenario | Status | Observed Result |
+| Layer | What it covers | Command |
 | :--- | :--- | :--- |
-| **Normal Auto-Heal** | PASS | `INC-44308C6F` (`firing` → `RECOVERED`, `mttr=1.59s`), `INC-F96D0516` (`resolved` → `CLOSED`) |
-| **Cooldown Protection** | PASS | Crash #2 inside `30s` returned `INC-3ED38F4A` (`skip_cooldown` / `COOLDOWN`, `25.3s` remaining) |
-| **Crash-Loop Circuit Breaker** | PASS | Restarts 1–3 recovered (`1.54–1.57s`); attempt #4 (`INC-7FC66AE1`) halted auto-restart and logged `ESCALATED` |
-| **Noise Filtering** | PASS | `SampleAppDown` stayed `active` (grouped); `HighErrorRate` & `HighLatency` marked `suppressed` (`inhibitedBy`) |
-| **Warning Log-Only Policy** | PASS | `SampleAppHighLatency` (`warning`) returned `action=log_only` / `outcome=NOTIFIED` (no blind restart) |
+| Unit (`pytest`) | Guards, retries, escalation, incident IDs, webhook response, container layout, fault hooks off by default | `pytest` |
+| Alert rules (`promtool`) | Alert timing, `job` label needed for inhibition, escalation alert | `promtool test rules tests/alert_rules_test.yml` |
+| End to end | Crashes the running app and checks heal, inhibition and escalation through the real pipeline | `python scripts/e2e_check.py` |
 
-> **Bug caught & fixed during testing:** Running the cooldown test uncovered a self-deadlock in `services/remediator/remediator.py` — `_state_lock` used a non-reentrant `threading.Lock()` while guard branches called `_append_incident()`, which also acquired the same lock. Switching to `threading.RLock()` resolved all guard paths cleanly.
+CI runs all three, plus `ruff`, on every push. Its end-to-end job uses the Docker Compose stack.
+
+### Bugs found by testing
+- **Deadlock:** guard branches logged an incident while already holding a non-reentrant `threading.Lock()`. Fixed with `RLock()`.
+- **Endless retries:** retries relied on Alertmanager's repeat interval, about every `150s`, so three restarts never fell inside the `300s` window and a permanently broken app never escalated. The worker now owns its retries.
+- **Inhibition never matched:** `sum(...)` in the warning rules dropped the `job` label that `inhibit_rules` compares. Hand-made test alerts had hidden this; the end-to-end test now uses alerts from the real rules.
+- **Missed first escalation:** a counter that first appears at `1` shows no `increase()`. The alert now follows a `remediator_breaker_open` gauge.
+- **Webhook timeout:** a failing health check outlasted Alertmanager's notification timeout and caused duplicate deliveries. The webhook now replies at once.
 
 ---
 
 ## Quick Start
 
-### Option A: Native Windows (No Docker Required)
-1. Create a virtual environment and install Python dependencies:
+### Option A: Native Windows (no Docker)
+1. Create a virtual environment and install dependencies:
    ```powershell
    python -m venv .venv
    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
-2. Place portable Windows binaries for `prometheus`, `alertmanager`, and `grafana` inside `.runtime/` (git-ignored).
-3. Start all 5 services:
+2. Download the Windows builds of [Prometheus](https://prometheus.io/download/#prometheus), [Alertmanager](https://prometheus.io/download/#alertmanager) and [Grafana](https://grafana.com/grafana/download?platform=windows), and extract them into `.runtime/` (git-ignored). Tested with Prometheus `3.17.0`, Alertmanager `0.35.1` and Grafana `13.4.1`.
+3. Start all five services:
    ```powershell
    .\scripts\start_lab.ps1
    ```
-4. Trigger a live crash and watch automatic recovery:
+4. Crash the app and watch it recover:
    ```powershell
    .\scripts\demo_crash.ps1
    ```
-5. *(Optional)* Generate steady traffic while watching Grafana:
+5. *(Optional)* Generate traffic for the Grafana charts:
    ```powershell
    .\.venv\Scripts\python.exe .\scripts\generate_traffic.py --rps 2 --seconds 60
    ```
-6. Stop all services cleanly:
+6. Stop everything:
    ```powershell
    .\scripts\stop_lab.ps1
    ```
 
-### Option B: Docker Compose (Linux / macOS / Windows + Docker Desktop)
+### Option B: Docker Compose
 ```bash
 docker compose up -d --build
 ```
-> `sample_app` intentionally sets `restart: "no"` in Compose so Prometheus → Alertmanager → Webhook visibly handles the restart via `/var/run/docker.sock`.
+`sample_app` sets `restart: "no"` on purpose, so that this pipeline performs the restart rather than Docker.
 
 ---
 
-## Endpoints & Fault Hooks
+## Endpoints
 
 | Service | URL | Purpose |
 | :--- | :--- | :--- |
-| Sample Order API | `http://127.0.0.1:5001/health` | Health, `/work`, `/metrics`, fault simulation |
+| Sample Order API | `http://127.0.0.1:5001/health` | Health, `/work`, `/metrics` |
 | Auto-Remediator | `http://127.0.0.1:5002/status` | Guard state, `/incidents`, `/metrics`, `/webhook/alert` |
-| Prometheus | `http://127.0.0.1:9090/alerts` | Targets, PromQL explorer, alert evaluation |
+| Prometheus | `http://127.0.0.1:9090/alerts` | Targets, queries, alert state |
 | Alertmanager | `http://127.0.0.1:9093` | Alert groups, inhibition, silences |
-| Grafana | `http://127.0.0.1:3000` | Auto-provisioned dashboard (`admin` / `admin`) |
+| Grafana | `http://127.0.0.1:3000` | Provisioned dashboard (`admin` / `admin`) |
 
-Fault-simulation endpoints:
-- `POST /simulate-crash` (`:5001`) — terminates process (`exit 1`) to test auto-recovery
-- `POST /simulate-error?seconds=45` (`:5001`) — returns HTTP `500` on `/work` (warning log-only alert)
-- `POST /simulate-latency?seconds=45` (`:5001`) — injects 650–1100 ms delay on `/work` (warning log-only alert)
-- `POST /simulate-reset` (`:5002`) — resets cooldown and escalation breaker between demo runs
+All ports are published on `127.0.0.1` only.
+
+**Fault hooks (lab only).** These exist for chaos testing. They accept `POST` only and return `404` unless `ENABLE_FAULT_HOOKS=true`, which the lab scripts and Compose file set:
+- `/simulate-crash` (`:5001`): exits the process
+- `/simulate-error?seconds=45` (`:5001`): `/work` returns HTTP `500`
+- `/simulate-latency?seconds=45` (`:5001`): `/work` takes 650–1100 ms
+- `/simulate-reset` (`:5002`): clears the cooldown and breaker
 
 ---
 
 ## Repository Structure
 ```text
 cloud-ops-monitoring/
-├── config/
-│   ├── alertmanager/       # Local & Docker routing, grouping, inhibit_rules
-│   ├── grafana/            # Auto-provisioned datasource & dashboard JSON
-│   └── prometheus/         # Local & Docker scrape configs + alert_rules.yml
-├── docs/
-│   ├── architecture.png    # Focused architecture diagram
-│   ├── demo.mp4            # 55s architecture walkthrough + live UP/DOWN/UP recording
-│   └── screenshots/        # Live Grafana, Prometheus, Alertmanager & log captures
-├── scripts/                # start_lab.ps1, stop_lab.ps1, demo_crash.ps1, generate_traffic.py
+├── .github/workflows/ci.yml   # Lint, unit, rule and Docker end-to-end tests
+├── config/                    # Prometheus, Alertmanager and Grafana (native + Docker)
+├── docs/                      # Architecture diagram, demo video, screenshots
+├── scripts/                   # Start, stop, crash demo, traffic, end-to-end check
 ├── services/
-│   ├── remediator/         # Flask webhook with 3 safety guards, self-metrics & Dockerfile
-│   └── sample_app/         # Instrumented Flask service, psutil gauges & Dockerfile
+│   ├── remediator/            # Webhook, guards, incident log, self-metrics
+│   └── sample_app/            # Monitored Flask service with fault hooks
+├── tests/                     # pytest and promtool tests
 ├── docker-compose.yml
 ├── requirements.txt
-└── README.md
+└── requirements-dev.txt
 ```
 
-## Production Hardening Notes (Known Lab Trade-offs)
-- **Escalation channel:** Logs `ESCALATED` and triggers `RemediationEscalated` in Prometheus; not yet wired to Slack/email/PagerDuty.
-- **Docker socket access:** Production deployments should place a restricted **Docker Socket Proxy** in front of `/var/run/docker.sock` rather than mounting the socket directly.
-- **Webhook security & state:** Add HMAC/bearer auth and store cooldown/restart counters in Redis or SQLite so state survives remediator restarts.
-- **WSGI server & retention:** Replace Flask's dev server with Gunicorn/Waitress and add log rotation alongside Prometheus's `24h` TSDB retention.
+## Known Limits
+- **Escalation reaches nobody yet.** It is logged and raises `RemediationEscalated`, but Slack, email or PagerDuty is not connected.
+- **Native mode starts a new process but does not kill a hung one.** It handles a stopped service; Docker mode restarts the container either way.
+- **Guard state is in memory**, so restarting the remediator clears it. Redis or SQLite would persist it.
+- **The webhook has no authentication.** Production needs a token or HMAC check.
+- **Docker mode mounts the Docker socket**, which is close to root access. Use a restricted socket proxy in production.
+- **Flask's development server** is used. Production needs Gunicorn or Waitress, plus log rotation.
+
+## License
+[MIT](LICENSE)
