@@ -8,7 +8,7 @@ A monitoring lab that detects when a service stops, restarts it automatically, c
 
 ## Demo
 
-https://github.com/user-attachments/assets/0b6be7be-7856-473a-adfb-ad41b503f06b
+https://github.com/user-attachments/assets/3339511b-a707-4925-a47a-2a33cfc28edd
 
 ---
 
